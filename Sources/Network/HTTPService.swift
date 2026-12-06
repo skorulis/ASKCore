@@ -23,7 +23,7 @@ open class HTTPService {
     }
     
     @MainActor
-    open func modify(request: inout URLRequest) throws {
+    open func modify(request: inout URLRequest) throws(HTTPError) {
         // Default does nothing
     }
     
@@ -34,20 +34,38 @@ open class HTTPService {
 public extension HTTPService {
     
     @MainActor
-    func execute<R: HTTPRequest>(request: R) async throws -> R.ResponseType {
+    func execute<R: HTTPRequest>(request: R) async throws(HTTPError) -> R.ResponseType {
         var urlRequest = try getURLRequest(req: request)
         try modify(request: &urlRequest)
         logger?.log(request: urlRequest, level: nil)
-        let result = try await urlSession.data(for: urlRequest)
-        if let status = (result.1 as? HTTPURLResponse)?.statusCode, status >= 400 {
-            logger?.log(response: result.1, data: result.0, level: .errors)
-            throw URLError(.badServerResponse)
+        
+        // Make the network request
+        let result: (Data, URLResponse)
+        do {
+            result = try await urlSession.data(for: urlRequest)
+        } catch {
+            throw HTTPError(urlError: error, statusCode: nil, payload: nil)
         }
+        
+        // Check that status codes are of the expected type
+        let statusCode = (result.1 as? HTTPURLResponse)?.statusCode
+        if let status = statusCode, status >= 400 {
+            logger?.log(response: result.1, data: result.0, level: .errors)
+            let errorPayload: R.ErrorType? = request.decodeError(data: result.0)            
+            throw HTTPError(urlError: URLError(.badServerResponse), statusCode: status, payload: errorPayload)
+        }
+        
         logger?.log(response: result.1, data: result.0, level: nil)
-        return try request.decode(data: result.0, response: result.1)
+        
+        // Decode the data
+        do {
+            return try request.decode(data: result.0, response: result.1)
+        } catch {
+            throw HTTPError(urlError: error, statusCode: statusCode, payload: nil)
+        }
     }
     
-    private func getURLRequest<R: HTTPRequest>(req: R) throws -> URLRequest {
+    private func getURLRequest<R: HTTPRequest>(req: R) throws(HTTPError) -> URLRequest {
         let url = try getURLPath(endpoint: req.endpoint)
         var components = URLComponents(url: url, resolvingAgainstBaseURL: true)!
         if req.params.count > 0 {
@@ -60,10 +78,10 @@ public extension HTTPService {
         return request
     }
     
-    private func getURLPath(endpoint: String) throws -> URL {
+    private func getURLPath(endpoint: String) throws(HTTPError) -> URL {
         if endpoint.starts(with: "https://") || endpoint.starts(with: "http://") {
             guard let url = URL(string: endpoint) else {
-                throw URLError(.badURL)
+                throw HTTPError(.badURL)
             }
             return url
         }
@@ -71,7 +89,7 @@ public extension HTTPService {
             return url.appendingPathComponent(endpoint)
         }
         guard let url = URL(string: endpoint) else {
-            throw URLError(.badURL)
+            throw HTTPError(.badURL)
         }
         return url
     }
