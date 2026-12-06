@@ -44,7 +44,7 @@ public extension HTTPService {
         do {
             result = try await urlSession.data(for: urlRequest)
         } catch {
-            throw HTTPError(urlError: error, statusCode: nil, payload: nil)
+            throw HTTPError(error: error, statusCode: nil, payload: nil)
         }
         
         // Check that status codes are of the expected type
@@ -52,7 +52,7 @@ public extension HTTPService {
         if let status = statusCode, status >= 400 {
             logger?.log(response: result.1, data: result.0, level: .errors)
             let errorPayload: R.ErrorType? = request.decodeError(data: result.0)            
-            throw HTTPError(urlError: URLError(.badServerResponse), statusCode: status, payload: errorPayload)
+            throw HTTPError(error: URLError(.badServerResponse), statusCode: status, payload: errorPayload)
         }
         
         logger?.log(response: result.1, data: result.0, level: nil)
@@ -61,7 +61,7 @@ public extension HTTPService {
         do {
             return try request.decode(data: result.0, response: result.1)
         } catch {
-            throw HTTPError(urlError: error, statusCode: statusCode, payload: nil)
+            throw HTTPError(error: error, statusCode: statusCode, payload: nil)
         }
     }
     
